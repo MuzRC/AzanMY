@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,10 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.musa.azanmy.R
 import com.musa.azanmy.alarm.PrayerSyncWorker
+import com.musa.azanmy.data.DailyPrayerTimes
 import com.musa.azanmy.data.JakimZone
 import com.musa.azanmy.data.PrayerPrefs
 import com.musa.azanmy.data.UserSettingsState
 import com.musa.azanmy.service.AzanAudioPlayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -87,7 +90,7 @@ fun AzanMYRoot() {
 @Composable
 fun MainScaffold(
     settings: UserSettingsState,
-    scheduleMap: Map<String, com.musa.azanmy.data.DailyPrayerTimes>,
+    scheduleMap: Map<String, DailyPrayerTimes>,
     prefs: PrayerPrefs
 ) {
     val context = LocalContext.current
@@ -97,11 +100,64 @@ fun MainScaffold(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showZonePicker by remember { mutableStateOf(false) }
+    var isSyncing by remember { mutableStateOf(false) }
+    var syncErrorMessage by remember { mutableStateOf<String?>(null) }
+    var activeSyncId by remember { mutableIntStateOf(0) }
+    var todayDate by remember { mutableStateOf(LocalDate.now()) }
 
-    val todayIso = LocalDate.now().toString()
-    val tomorrowIso = LocalDate.now().plusDays(1).toString()
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000L)
+            val nowDate = LocalDate.now()
+            if (nowDate != todayDate) {
+                todayDate = nowDate
+            }
+        }
+    }
+
+    val todayIso = todayDate.toString()
+    val tomorrowIso = todayDate.plusDays(1).toString()
     val todayTimes = scheduleMap[todayIso]
     val tomorrowTimes = scheduleMap[tomorrowIso]
+
+    LaunchedEffect(todayTimes) {
+        if (todayTimes != null) {
+            syncErrorMessage = null
+        }
+    }
+
+    fun runScheduleSync(
+        forceReplace: Boolean,
+        successMessage: String,
+        failureFallback: String,
+        allowIfBusy: Boolean = false
+    ) {
+        if (!allowIfBusy && isSyncing) return
+        val mySyncId = ++activeSyncId
+        scope.launch {
+            isSyncing = true
+            syncErrorMessage = null
+            try {
+                val res = PrayerSyncWorker.syncSchedules(context, forceReplace = forceReplace)
+                res.onSuccess {
+                    syncErrorMessage = null
+                    snackbarHostState.showSnackbar(successMessage)
+                }.onFailure { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() } ?: failureFallback
+                    syncErrorMessage = msg
+                    snackbarHostState.showSnackbar(msg)
+                }
+            } catch (e: Exception) {
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: failureFallback
+                syncErrorMessage = msg
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                if (activeSyncId == mySyncId) {
+                    isSyncing = false
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -202,17 +258,14 @@ fun MainScaffold(
                         }
                     },
                     onManualSyncRequested = {
-                        scope.launch {
-                            val res = PrayerSyncWorker.syncSchedules(context, forceReplace = true)
-                            res.onSuccess {
-                                snackbarHostState.showSnackbar("Jadual waktu solat JAKIM berjaya dikemas kini.")
-                            }.onFailure { err ->
-                                snackbarHostState.showSnackbar(
-                                    err.message ?: "Gagal memuat turun jadual JAKIM."
-                                )
-                            }
-                        }
-                    }
+                        runScheduleSync(
+                            forceReplace = true,
+                            successMessage = "Jadual waktu solat JAKIM berjaya dikemas kini.",
+                            failureFallback = "Gagal memuat turun jadual JAKIM."
+                        )
+                    },
+                    isSyncing = isSyncing,
+                    syncErrorMessage = syncErrorMessage
                 )
 
                 1 -> SettingsScreen(
@@ -236,15 +289,12 @@ fun MainScaffold(
                 showZonePicker = false
                 scope.launch {
                     prefs.setZoneCode(zone.code)
-                    snackbarHostState.showSnackbar("Memuat turun jadual ${zone.shortTitle}...")
-                    val res = PrayerSyncWorker.syncSchedules(context, forceReplace = true)
-                    res.onSuccess {
-                        snackbarHostState.showSnackbar("Zon ditukar ke ${zone.shortTitle}")
-                    }.onFailure { err ->
-                        snackbarHostState.showSnackbar(
-                            err.message ?: "Zon disimpan, sambung internet untuk muat turun jadual."
-                        )
-                    }
+                    runScheduleSync(
+                        forceReplace = true,
+                        successMessage = "Zon ditukar ke ${zone.shortTitle}",
+                        failureFallback = "Zon disimpan, sambung internet untuk muat turun jadual.",
+                        allowIfBusy = true
+                    )
                 }
             },
             onDismiss = { showZonePicker = false }

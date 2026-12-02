@@ -1,6 +1,5 @@
 package com.musa.azanmy.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,13 +34,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,13 +77,14 @@ fun HomeScreen(
     tomorrowTimes: DailyPrayerTimes?,
     onOpenZonePicker: () -> Unit,
     onTogglePrayerMode: (PrayerName, AzanAlertMode) -> Unit,
-    onManualSyncRequested: () -> Unit
+    onManualSyncRequested: () -> Unit,
+    isSyncing: Boolean = false,
+    syncErrorMessage: String? = null
 ) {
     val ext = LocalExtendedColors.current
     val zone = remember(settings.zoneCode) { JakimZoneData.findByCode(settings.zoneCode) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var isSyncingEmpty by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -99,7 +97,7 @@ fun HomeScreen(
         PrayerTimeCalculator.findNextPrayer(todayTimes, tomorrowTimes, nowMillis)
     }
 
-    val gregorianLabel = remember(todayTimes) {
+    val gregorianLabel = remember(todayTimes, nowMillis / 60_000L) {
         try {
             val date = if (todayTimes != null) LocalDate.parse(todayTimes.dateIso) else LocalDate.now()
             val fmt = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
@@ -439,17 +437,17 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
-                                onClick = {
-                                    isSyncingEmpty = true
-                                    onManualSyncRequested()
-                                },
+                                onClick = onManualSyncRequested,
+                                enabled = !isSyncing,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = BrightGold,
-                                    contentColor = Color(0xFF1A1400)
+                                    contentColor = Color(0xFF1A1400),
+                                    disabledContainerColor = BrightGold.copy(alpha = 0.65f),
+                                    disabledContentColor = Color(0xFF1A1400)
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                if (isSyncingEmpty && todayTimes == null) {
+                                if (isSyncing) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
@@ -463,7 +461,20 @@ fun HomeScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Muat Turun Sekarang", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isSyncing) "Memuat Turun..." else "Muat Turun Sekarang",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (!isSyncing && !syncErrorMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = syncErrorMessage,
+                                    color = Color(0xFFFFB4AB),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }
